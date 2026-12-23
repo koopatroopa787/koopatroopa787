@@ -5,7 +5,7 @@ python holo.py sky   -> dist/sky*.svg from the last year of contributions (needs
 
 GitHub shows README images without JavaScript, so all motion is CSS or SMIL inside each SVG.
 """
-import base64, json, math, os, sys, urllib.request
+import base64, json, math, os, re, sys, urllib.request
 from html import escape
 from pathlib import Path
 
@@ -40,6 +40,12 @@ text{{font-family:S,system-ui,sans-serif;fill:{INK}}}
 <g clip-path="url(#all)"><rect width="{w}" height="{h}" fill="{BG}"/>{body}</g></svg>"""
 
 
+def still(svg):
+    """Browsers do not pass prefers-reduced-motion into images, so the README picks these files itself."""
+    svg = re.sub(r'<path class="\w+ move".*?</path>', "", svg)
+    return svg.replace("@media (prefers-reduced-motion:reduce){*{animation:none!important}.move{display:none}.still{display:inline}}", "*{animation:none!important}.still{display:inline}")
+
+
 def foil(clip, w, h, extra=""):
     """A foil sheet sliding behind a cut-out; one gradient period per loop, so there is no seam."""
     return f'<g clip-path="url(#{clip})"{extra}><rect class="slide" width="{w + 480}" height="{h}" fill="url(#foil)"/></g>'
@@ -63,11 +69,14 @@ def emitter(cx, y, rx, top, spread):
 def globe(cx, cy, r, secs=36):
     """Every dot on one meridian shares x = cos(lat) * sin(lon + turn), so a whole meridian is one
     path squeezed by scaleX. A negative delay per meridian turns them all into a rotating sphere."""
+    def pose(lon):
+        turn = math.radians(lon + 20)
+        return f"animation-delay:{-(lon % 360) / 360 * secs:.2f}s;transform:scaleX({math.sin(turn):.3f});opacity:{.95 if math.cos(turn) > 0 else .16}"
     out = []
     for lon, lats in LAND.items():
         d = "".join(f"M{r * math.cos(math.radians(a)):.1f} {-r * math.sin(math.radians(a)):.1f}h.01" for a in lats)
-        out.append(f'<path class="mer" style="animation-delay:{-(lon % 360) / 360 * secs:.2f}s" d="{d}"/>')
-    pin = (f'<path class="mer pin" style="animation-delay:{-(-2.2 % 360) / 360 * secs:.2f}s" '
+        out.append(f'<path class="mer" style="{pose(lon)}" d="{d}"/>')
+    pin = (f'<path class="mer pin" style="{pose(-2.2)}" '
            f'd="M{r * math.cos(math.radians(53.5)):.1f} {-r * math.sin(math.radians(53.5)):.1f}h.01"/>')
     n, keys = 36, []
     for i in range(n + 1):
@@ -291,6 +300,7 @@ if __name__ == "__main__":
     else:
         out, files = ROOT / "holo", {"hero": hero(), "hero-mobile": hero(True), **{k: card(k) for k in CARDS}}
     out.mkdir(exist_ok=True)
+    files |= {name + "-still": still(svg) for name, svg in files.items() if "mobile" not in name}
     for name, svg in files.items():
         (out / f"{name}.svg").write_text(svg, encoding="utf-8", newline="\n")
         print(name, len(svg) // 1024, "KB")
